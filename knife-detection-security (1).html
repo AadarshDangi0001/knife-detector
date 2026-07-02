@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SENTRY — Camera Threat Watch</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0a0d0e;
+    --panel:#12171a;
+    --panel-2:#161c1f;
+    --line:#232b2f;
+    --text:#c9d3d4;
+    --text-dim:#748083;
+    --amber:#e8a33d;
+    --amber-dim:#7a5a24;
+    --red:#ff3b30;
+    --green:#34d399;
+    --mono:'IBM Plex Mono', monospace;
+    --sans:'Inter', sans-serif;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:var(--sans);
+    min-height:100vh;
+    padding:24px;
+  }
+  .wrap{max-width:1280px; margin:0 auto;}
+
+  /* Top bar */
+  .topbar{
+    display:flex; align-items:center; justify-content:space-between;
+    padding-bottom:18px; margin-bottom:18px;
+    border-bottom:1px solid var(--line);
+  }
+  .brand{display:flex; align-items:center; gap:12px;}
+  .brand-mark{
+    width:34px; height:34px; border:2px solid var(--amber);
+    border-radius:50%; position:relative; flex-shrink:0;
+  }
+  .brand-mark::after{
+    content:''; position:absolute; inset:8px;
+    border-radius:50%; background:var(--amber);
+    animation:pulse-dot 2.4s ease-in-out infinite;
+  }
+  @keyframes pulse-dot{0%,100%{opacity:1;}50%{opacity:.25;}}
+  .brand h1{
+    font-family:var(--mono); font-size:16px; letter-spacing:.14em;
+    font-weight:700; color:#fff;
+  }
+  .brand span{font-size:11px; color:var(--text-dim); letter-spacing:.1em; font-family:var(--mono);}
+  .sys-status{
+    font-family:var(--mono); font-size:12px; letter-spacing:.08em;
+    padding:7px 14px; border-radius:3px; border:1px solid var(--line);
+    color:var(--text-dim); display:flex; align-items:center; gap:8px;
+  }
+  .sys-status .dot{width:7px; height:7px; border-radius:50%; background:var(--text-dim);}
+  .sys-status.loading .dot{background:var(--amber); animation:pulse-dot 1s infinite;}
+  .sys-status.ready .dot{background:var(--green);}
+  .sys-status.armed{border-color:var(--amber-dim); color:var(--amber);}
+  .sys-status.armed .dot{background:var(--amber); animation:pulse-dot 1.6s infinite;}
+  .sys-status.alert{border-color:var(--red); color:var(--red); background:rgba(255,59,48,.08);}
+  .sys-status.alert .dot{background:var(--red); animation:pulse-dot .5s infinite;}
+
+  /* Layout */
+  .grid{display:grid; grid-template-columns: 1fr 340px; gap:20px;}
+  @media (max-width: 920px){ .grid{grid-template-columns:1fr;} }
+
+  .panel{
+    background:var(--panel); border:1px solid var(--line); border-radius:6px;
+    overflow:hidden;
+  }
+  .panel-head{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:12px 16px; border-bottom:1px solid var(--line);
+    font-family:var(--mono); font-size:11px; letter-spacing:.12em;
+    color:var(--text-dim); text-transform:uppercase;
+  }
+
+  /* Camera feed */
+  .feed-wrap{
+    position:relative; aspect-ratio:16/10; background:#000;
+    display:flex; align-items:center; justify-content:center;
+    overflow:hidden;
+  }
+  .feed-wrap.alert-flash{ animation:flash-border 0.6s infinite; }
+  @keyframes flash-border{
+    0%,100%{ box-shadow: inset 0 0 0 3px rgba(255,59,48,0); }
+    50%{ box-shadow: inset 0 0 0 3px rgba(255,59,48,.9); }
+  }
+  video, canvas.overlay{
+    position:absolute; top:0; left:0; width:100%; height:100%;
+    object-fit:cover;
+  }
+  video{ transform:scaleX(-1); }
+  canvas.overlay{ transform:scaleX(-1); }
+  .feed-empty{
+    color:var(--text-dim); font-family:var(--mono); font-size:12px;
+    text-align:center; letter-spacing:.06em; z-index:1; padding:20px;
+  }
+  .scan-line{
+    position:absolute; left:0; right:0; height:2px;
+    background:linear-gradient(90deg, transparent, var(--amber), transparent);
+    opacity:0; z-index:2; pointer-events:none;
+  }
+  .scan-line.on{ animation:scan 2.6s linear infinite; opacity:.8; }
+  @keyframes scan{ 0%{ top:0; } 100%{ top:100%; } }
+
+  .alert-banner{
+    position:absolute; top:0; left:0; right:0; z-index:3;
+    background:rgba(255,59,48,.92); color:#fff;
+    font-family:var(--mono); font-size:13px; letter-spacing:.1em;
+    padding:10px 14px; display:none; align-items:center; justify-content:space-between;
+    text-transform:uppercase;
+  }
+  .alert-banner.show{ display:flex; }
+
+  .feed-controls{
+    display:flex; align-items:center; gap:10px; padding:14px 16px;
+    border-top:1px solid var(--line); flex-wrap:wrap;
+  }
+  button{
+    font-family:var(--mono); font-size:12px; letter-spacing:.08em;
+    text-transform:uppercase; border-radius:3px; border:1px solid var(--line);
+    background:var(--panel-2); color:var(--text); padding:9px 16px;
+    cursor:pointer; transition:all .15s ease;
+  }
+  button:hover:not(:disabled){ border-color:var(--amber); color:var(--amber); }
+  button:disabled{ opacity:.4; cursor:not-allowed; }
+  button.primary{ background:var(--amber); border-color:var(--amber); color:#1a1204; font-weight:600; }
+  button.primary:hover:not(:disabled){ background:#f0ad4e; color:#1a1204; }
+  button.danger{ border-color:var(--red); color:var(--red); }
+  button.danger:hover:not(:disabled){ background:rgba(255,59,48,.1); }
+  .spacer{ flex:1; }
+
+  /* Sidebar */
+  .side{ display:flex; flex-direction:column; gap:20px; }
+  .field{ padding:14px 16px; border-bottom:1px solid var(--line); }
+  .field:last-child{ border-bottom:none; }
+  .field label{
+    display:flex; justify-content:space-between; font-family:var(--mono);
+    font-size:11px; color:var(--text-dim); letter-spacing:.06em; margin-bottom:8px;
+  }
+  .field label b{ color:var(--amber); font-weight:600; }
+  input[type=range]{
+    width:100%; accent-color:var(--amber); cursor:pointer;
+  }
+  .toggle-row{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:14px 16px; border-bottom:1px solid var(--line);
+  }
+  .toggle-row:last-child{ border-bottom:none; }
+  .toggle-row span{ font-size:13px; }
+  .switch{
+    width:38px; height:20px; border-radius:20px; background:var(--panel-2);
+    border:1px solid var(--line); position:relative; cursor:pointer; flex-shrink:0;
+  }
+  .switch::after{
+    content:''; position:absolute; top:2px; left:2px; width:14px; height:14px;
+    border-radius:50%; background:var(--text-dim); transition:all .2s ease;
+  }
+  .switch.on{ background:rgba(232,163,61,.2); border-color:var(--amber-dim); }
+  .switch.on::after{ background:var(--amber); left:20px; }
+
+  /* Log */
+  .log-list{ max-height:260px; overflow-y:auto; }
+  .log-item{
+    padding:10px 16px; border-bottom:1px solid var(--line);
+    font-family:var(--mono); font-size:11px; display:flex; flex-direction:column; gap:3px;
+  }
+  .log-item:last-child{ border-bottom:none; }
+  .log-item .t{ color:var(--text-dim); }
+  .log-item .msg{ color:var(--red); letter-spacing:.03em; }
+  .log-empty{ padding:20px 16px; color:var(--text-dim); font-family:var(--mono); font-size:11px; text-align:center; }
+
+  /* Gallery */
+  .gallery{
+    display:grid; grid-template-columns:repeat(auto-fill, minmax(110px,1fr));
+    gap:10px; padding:16px;
+  }
+  .gallery .thumb{
+    display:block; position:relative; border-radius:4px; overflow:hidden;
+    border:1px solid var(--line); cursor:pointer; padding:0; background:none;
+    width:100%; text-align:left;
+  }
+  .gallery .thumb:hover{ border-color:var(--amber); }
+  .gallery img{ width:100%; display:block; aspect-ratio:16/10; object-fit:cover; }
+  .gallery .stamp{
+    position:absolute; bottom:0; left:0; right:0; background:rgba(0,0,0,.7);
+    color:var(--amber); font-family:var(--mono); font-size:9px; padding:3px 5px;
+  }
+  .gallery-empty{ padding:16px; color:var(--text-dim); font-family:var(--mono); font-size:11px; text-align:center; }
+
+  /* Lightbox */
+  .lightbox{
+    display:none; position:fixed; inset:0; z-index:50;
+    background:rgba(6,8,9,.92); align-items:center; justify-content:center;
+    padding:40px; flex-direction:column; gap:14px;
+  }
+  .lightbox.show{ display:flex; }
+  .lightbox img{
+    max-width:min(90vw, 1000px); max-height:70vh; object-fit:contain;
+    border:1px solid var(--line); border-radius:4px;
+  }
+  .lightbox-bar{
+    display:flex; align-items:center; gap:12px;
+    font-family:var(--mono); font-size:12px; color:var(--text-dim);
+  }
+  .lightbox-close{
+    position:absolute; top:24px; right:28px; background:none; border:none;
+    color:var(--text); font-size:24px; cursor:pointer; line-height:1;
+  }
+  .lightbox-close:hover{ color:var(--red); }
+
+  .disclaimer{
+    font-family:var(--mono); font-size:10.5px; line-height:1.6; color:var(--text-dim);
+    padding:14px 16px; border-top:1px solid var(--line); margin-top:20px;
+  }
+  .disclaimer b{ color:var(--amber); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="topbar">
+    <div class="brand">
+      <div class="brand-mark"></div>
+      <div>
+        <h1>SENTRY</h1>
+        <span>CAMERA THREAT WATCH — CLIENT-SIDE DEMO</span>
+      </div>
+    </div>
+    <div class="sys-status" id="sysStatus"><div class="dot"></div><span id="sysStatusText">MODEL NOT LOADED</span></div>
+  </div>
+
+  <div class="grid">
+    <!-- Main feed -->
+    <div class="panel">
+      <div class="panel-head">
+        <span>Live Feed — Camera 01</span>
+        <span id="fpsTag">— fps</span>
+      </div>
+      <div class="feed-wrap" id="feedWrap">
+        <div class="feed-empty" id="feedEmpty">Camera is off.<br>Press "Start Camera" below to begin monitoring.</div>
+        <video id="video" autoplay playsinline muted style="display:none;"></video>
+        <canvas class="overlay" id="overlay" style="display:none;"></canvas>
+        <div class="scan-line" id="scanLine"></div>
+        <div class="alert-banner" id="alertBanner">
+          <span>⚠ Knife detected — snapshot captured</span>
+          <span id="alertTime"></span>
+        </div>
+      </div>
+      <div class="feed-controls">
+        <button class="primary" id="startBtn">Start Camera</button>
+        <button class="danger" id="stopBtn" disabled>Stop</button>
+        <button id="silenceBtn" disabled>Silence Alarm</button>
+        <div class="spacer"></div>
+        <button id="snapBtn" disabled>Manual Snapshot</button>
+      </div>
+    </div>
+
+    <!-- Sidebar -->
+    <div class="side">
+      <div class="panel">
+        <div class="panel-head"><span>Detection Settings</span></div>
+        <div class="field">
+          <label>Confidence Threshold <b id="threshVal">55%</b></label>
+          <input type="range" id="thresh" min="20" max="90" value="55">
+        </div>
+        <div class="field">
+          <label>Alarm Cooldown <b id="cooldownVal">6s</b></label>
+          <input type="range" id="cooldown" min="2" max="20" value="6">
+        </div>
+        <div class="toggle-row">
+          <span>Auto-arm on camera start</span>
+          <div class="switch on" id="autoArmSwitch"></div>
+        </div>
+        <div class="toggle-row">
+          <span>Alarm sound</span>
+          <div class="switch on" id="soundSwitch"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><span>Detection Log</span></div>
+        <div class="log-list" id="logList">
+          <div class="log-empty">No events yet.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-top:20px;">
+    <div class="panel-head"><span>Captured Snapshots</span><span id="galleryCount">0</span></div>
+    <div class="gallery" id="gallery">
+      <div class="gallery-empty">Snapshots taken on detection will appear here.</div>
+    </div>
+  </div>
+
+  <div class="lightbox" id="lightbox">
+    <button class="lightbox-close" id="lightboxClose">&times;</button>
+    <img id="lightboxImg" src="" alt="Snapshot">
+    <div class="lightbox-bar">
+      <span id="lightboxStamp"></span>
+      <button id="lightboxDownload">Download</button>
+    </div>
+  </div>
+
+  <div class="disclaimer">
+    <b>Read this before relying on it:</b> this runs entirely in your browser using a general-purpose
+    object detector (COCO-SSD), which includes "knife" as one of 80 everyday object classes it was trained
+    on — mostly kitchen and tableware photos. It is a working prototype, not a certified weapon-detection or
+    security system: it can miss concealed, partially visible, or unusual knives, and it can misfire on
+    similar-shaped objects. Confidence and cooldown sliders let you tune false positives vs. missed detections.
+    Camera video and snapshots never leave this browser tab — nothing is uploaded anywhere. Don't use this as a
+    sole safety measure in a real security context.
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script>
+(() => {
+  const video = document.getElementById('video');
+  const overlay = document.getElementById('overlay');
+  const ctx = overlay.getContext('2d');
+  const feedEmpty = document.getElementById('feedEmpty');
+  const feedWrap = document.getElementById('feedWrap');
+  const scanLine = document.getElementById('scanLine');
+  const alertBanner = document.getElementById('alertBanner');
+  const alertTime = document.getElementById('alertTime');
+
+  const startBtn = document.getElementById('startBtn');
+  const stopBtn = document.getElementById('stopBtn');
+  const silenceBtn = document.getElementById('silenceBtn');
+  const snapBtn = document.getElementById('snapBtn');
+
+  const sysStatus = document.getElementById('sysStatus');
+  const sysStatusText = document.getElementById('sysStatusText');
+  const fpsTag = document.getElementById('fpsTag');
+
+  const threshSlider = document.getElementById('thresh');
+  const threshVal = document.getElementById('threshVal');
+  const cooldownSlider = document.getElementById('cooldown');
+  const cooldownVal = document.getElementById('cooldownVal');
+  const autoArmSwitch = document.getElementById('autoArmSwitch');
+  const soundSwitch = document.getElementById('soundSwitch');
+
+  const logList = document.getElementById('logList');
+  const gallery = document.getElementById('gallery');
+  const galleryCount = document.getElementById('galleryCount');
+
+  let model = null;
+  let stream = null;
+  let running = false;
+  let armed = true;
+  let soundOn = true;
+  let lastAlertAt = 0;
+  let alarmInterval = null;
+  let audioCtx = null;
+  let snapCount = 0;
+  let lastFrameTime = performance.now();
+
+  // ---- UI helpers ----
+  function setStatus(mode, text){
+    sysStatus.className = 'sys-status ' + mode;
+    sysStatusText.textContent = text;
+  }
+  threshSlider.addEventListener('input', () => threshVal.textContent = threshSlider.value + '%');
+  cooldownSlider.addEventListener('input', () => cooldownVal.textContent = cooldownSlider.value + 's');
+  autoArmSwitch.addEventListener('click', () => autoArmSwitch.classList.toggle('on'));
+  soundSwitch.addEventListener('click', () => {
+    soundSwitch.classList.toggle('on');
+    soundOn = soundSwitch.classList.contains('on');
+    if(!soundOn) stopAlarmSound();
+  });
+
+  function addLog(msg, isAlert){
+    if(logList.querySelector('.log-empty')) logList.innerHTML = '';
+    const item = document.createElement('div');
+    item.className = 'log-item';
+    const t = new Date().toLocaleTimeString();
+    item.innerHTML = `<span class="t">${t}</span><span class="${isAlert ? 'msg' : ''}">${msg}</span>`;
+    logList.prepend(item);
+  }
+
+  function addSnapshot(dataUrl){
+    if(gallery.querySelector('.gallery-empty')) gallery.innerHTML = '';
+    snapCount++;
+    galleryCount.textContent = snapCount;
+    const t = new Date().toLocaleTimeString();
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'thumb';
+    btn.innerHTML = `<img src="${dataUrl}"><span class="stamp">${t}</span>`;
+    btn.addEventListener('click', () => openLightbox(dataUrl, t));
+    gallery.prepend(btn);
+  }
+
+  // ---- Lightbox ----
+  const lightbox = document.getElementById('lightbox');
+  const lightboxImg = document.getElementById('lightboxImg');
+  const lightboxStamp = document.getElementById('lightboxStamp');
+  const lightboxClose = document.getElementById('lightboxClose');
+  const lightboxDownload = document.getElementById('lightboxDownload');
+  let currentLightboxUrl = '';
+
+  function openLightbox(dataUrl, stamp){
+    currentLightboxUrl = dataUrl;
+    lightboxImg.src = dataUrl;
+    lightboxStamp.textContent = stamp;
+    lightbox.classList.add('show');
+  }
+  function closeLightbox(){
+    lightbox.classList.remove('show');
+  }
+  lightboxClose.addEventListener('click', closeLightbox);
+  lightbox.addEventListener('click', (e) => { if(e.target === lightbox) closeLightbox(); });
+  document.addEventListener('keydown', (e) => { if(e.key === 'Escape') closeLightbox(); });
+  lightboxDownload.addEventListener('click', () => {
+    const a = document.createElement('a');
+    a.href = currentLightboxUrl;
+    a.download = `knife-alert-${Date.now()}.jpg`;
+    a.click();
+  });
+
+  // ---- Alarm sound (Web Audio API, no external file needed) ----
+  function ensureAudio(){
+    if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  function playSirenBurst(){
+    ensureAudio();
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(700, now);
+    osc.frequency.linearRampToValueAtTime(1200, now + 0.3);
+    osc.frequency.linearRampToValueAtTime(700, now + 0.6);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.25, now + 0.05);
+    gain.gain.linearRampToValueAtTime(0.0001, now + 0.6);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.62);
+  }
+  function startAlarmSound(){
+    if(!soundOn || alarmInterval) return;
+    playSirenBurst();
+    alarmInterval = setInterval(playSirenBurst, 700);
+  }
+  function stopAlarmSound(){
+    if(alarmInterval){ clearInterval(alarmInterval); alarmInterval = null; }
+  }
+
+  // ---- Camera ----
+  async function startCamera(){
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    }catch(e){
+      try{
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }catch(e2){
+        addLog('Camera access denied or unavailable: ' + e2.message, true);
+        return false;
+      }
+    }
+    video.srcObject = stream;
+    await video.play();
+    feedEmpty.style.display = 'none';
+    video.style.display = 'block';
+    overlay.style.display = 'block';
+    overlay.width = video.videoWidth || 1280;
+    overlay.height = video.videoHeight || 720;
+    armed = autoArmSwitch.classList.contains('on');
+    scanLine.classList.toggle('on', armed);
+    return true;
+  }
+
+  function stopCamera(){
+    if(stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+    video.style.display = 'none';
+    overlay.style.display = 'none';
+    feedEmpty.style.display = 'flex';
+    scanLine.classList.remove('on');
+    feedWrap.classList.remove('alert-flash');
+    alertBanner.classList.remove('show');
+    ctx.clearRect(0,0,overlay.width, overlay.height);
+  }
+
+  // ---- Detection loop ----
+  async function loadModel(){
+    setStatus('loading', 'LOADING MODEL…');
+    model = await cocoSsd.load();
+    setStatus('ready', 'MODEL READY');
+  }
+
+  function drawBoxes(predictions){
+    ctx.clearRect(0,0,overlay.width, overlay.height);
+    predictions.forEach(p => {
+      const isKnife = p.class === 'knife';
+      const [x,y,w,h] = p.bbox;
+      ctx.lineWidth = isKnife ? 3 : 1.5;
+      ctx.strokeStyle = isKnife ? '#ff3b30' : 'rgba(232,163,61,0.5)';
+      ctx.strokeRect(x,y,w,h);
+      const label = `${p.class} ${(p.score*100).toFixed(0)}%`;
+      ctx.font = '12px IBM Plex Mono, monospace';
+      const textW = ctx.measureText(label).width + 10;
+      ctx.fillStyle = isKnife ? '#ff3b30' : 'rgba(232,163,61,0.85)';
+      ctx.fillRect(x, Math.max(0,y-18), textW, 18);
+      ctx.fillStyle = '#0a0d0e';
+      ctx.fillText(label, x+5, Math.max(12,y-5));
+    });
+  }
+
+  function captureSnapshot(){
+    const c = document.createElement('canvas');
+    c.width = video.videoWidth; c.height = video.videoHeight;
+    const cctx = c.getContext('2d');
+    // mirror to match what's displayed
+    cctx.translate(c.width, 0); cctx.scale(-1,1);
+    cctx.drawImage(video, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.85);
+  }
+
+  function triggerAlert(score){
+    const now = Date.now();
+    const cooldownMs = parseInt(cooldownSlider.value,10) * 1000;
+    if(now - lastAlertAt < cooldownMs) return;
+    lastAlertAt = now;
+
+    const dataUrl = captureSnapshot();
+    addSnapshot(dataUrl);
+    addLog(`Knife detected (${(score*100).toFixed(0)}% confidence) — snapshot saved`, true);
+
+    setStatus('alert', 'ALERT — KNIFE DETECTED');
+    feedWrap.classList.add('alert-flash');
+    alertBanner.classList.add('show');
+    alertTime.textContent = new Date().toLocaleTimeString();
+    startAlarmSound();
+
+    clearTimeout(triggerAlert._resetTimer);
+    triggerAlert._resetTimer = setTimeout(() => {
+      feedWrap.classList.remove('alert-flash');
+      alertBanner.classList.remove('show');
+      if(armed) setStatus('armed', 'ARMED — MONITORING');
+    }, Math.max(cooldownMs, 3000));
+  }
+
+  async function detectLoop(){
+    if(!running) return;
+    if(video.readyState >= 2 && armed){
+      const preds = await model.detect(video);
+      const threshold = parseInt(threshSlider.value,10) / 100;
+      const shown = preds.filter(p => p.score >= threshold);
+      drawBoxes(shown);
+      const knife = shown.find(p => p.class === 'knife');
+      if(knife) triggerAlert(knife.score);
+    } else if(!armed){
+      ctx.clearRect(0,0,overlay.width, overlay.height);
+    }
+    const now = performance.now();
+    const fps = 1000 / (now - lastFrameTime);
+    lastFrameTime = now;
+    fpsTag.textContent = fps.toFixed(1) + ' fps';
+    requestAnimationFrame(detectLoop);
+  }
+
+  // ---- Buttons ----
+  startBtn.addEventListener('click', async () => {
+    startBtn.disabled = true;
+    if(!model) await loadModel();
+    const ok = await startCamera();
+    if(!ok){ startBtn.disabled = false; return; }
+    running = true;
+    stopBtn.disabled = false;
+    silenceBtn.disabled = false;
+    snapBtn.disabled = false;
+    setStatus(armed ? 'armed' : 'ready', armed ? 'ARMED — MONITORING' : 'CAMERA ON — DISARMED');
+    addLog('Camera started. ' + (armed ? 'System armed.' : 'System disarmed.'));
+    lastFrameTime = performance.now();
+    detectLoop();
+  });
+
+  stopBtn.addEventListener('click', () => {
+    running = false;
+    stopAlarmSound();
+    stopCamera();
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    silenceBtn.disabled = true;
+    snapBtn.disabled = true;
+    setStatus('ready', 'MODEL READY');
+    addLog('Camera stopped.');
+  });
+
+  silenceBtn.addEventListener('click', () => {
+    stopAlarmSound();
+    feedWrap.classList.remove('alert-flash');
+    alertBanner.classList.remove('show');
+    if(armed) setStatus('armed', 'ARMED — MONITORING');
+    addLog('Alarm silenced manually.');
+  });
+
+  snapBtn.addEventListener('click', () => {
+    const dataUrl = captureSnapshot();
+    addSnapshot(dataUrl);
+    addLog('Manual snapshot captured.');
+  });
+
+  // Kick off model load in background as soon as page opens
+  loadModel().catch(e => {
+    setStatus('alert', 'MODEL FAILED TO LOAD');
+    addLog('Model load failed: ' + e.message, true);
+  });
+})();
+</script>
+</body>
+</html>
